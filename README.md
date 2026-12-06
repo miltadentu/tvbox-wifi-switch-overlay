@@ -25,3 +25,8 @@
 ## Сборка
     ./build.sh   # нужны: aapt apksigner zipalign dalvik-exchange android-sdk-platform-23 JDK
 Журнал работы приложения: `/sdcard/Android/data/com.den.wifimenu/files/wifimenu.log`
+
+## Подпись APK
+Все версии должны быть подписаны одним и тем же ключом, иначе Android не обновит приложение поверх установленного
+(`INSTALL_FAILED_UPDATE_INCOMPATIBLE`). Ключ хранится вне репозитория. Автосборка на GitHub запускается только вручную
+и требует секреты `KEYSTORE_BASE64` и `KEYSTORE_PASSWORD`; без них она останавливается с ошибкой.
