@@ -64,8 +64,8 @@ public class OverlayService extends Service {
         LinearLayout buttons = new LinearLayout(this);
         Button rescan = Ui.button(this, "Обновить", font);
         Button close = Ui.button(this, "Закрыть", font);
-        rescan.setOnClickListener(v -> refresh());
-        close.setOnClickListener(v -> stopSelf());
+        rescan.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { refresh(); }});
+        close.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { stopSelf(); }});
         buttons.addView(rescan, new LinearLayout.LayoutParams(0, -2, 1));
         buttons.addView(close, new LinearLayout.LayoutParams(0, -2, 1));
         list = column();
@@ -88,6 +88,7 @@ public class OverlayService extends Service {
         lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
         try {
             wm.addView(root, lp);
+            Wifi.log("overlay shown " + lp.width + "x" + lp.height);
         } catch (Exception e) {
             Wifi.log("addView: " + e);
             root = null;
@@ -110,23 +111,23 @@ public class OverlayService extends Service {
     }
 
     private void post(Runnable r) {
-        ui.post(() -> { if (alive) r.run(); });
+        ui.post(new Runnable() { @Override public void run() { if (alive) r.run(); }});
     }
 
     private void refresh() {
         if (busy || !alive) return;
         busy = true;
         state.setText("Поиск сетей…");
-        work.execute(() -> {
+        work.execute(new Runnable() { @Override public void run() {
             load();
             Wifi.startScan();
             SystemClock.sleep(4000);
             load();
-            post(() -> {
+            post(new Runnable() { @Override public void run() {
                 busy = false;
                 state.setText("OK — подключить, долгое OK — новый пароль");
-            });
-        });
+            }});
+        }});
     }
 
     /** Выполняется в фоновом потоке. */
@@ -146,12 +147,12 @@ public class OverlayService extends Service {
                 nets.add(n);
             }
         }
-        post(() -> {
+        post(new Runnable() { @Override public void run() {
             saved = s;
             current = Parse.connectedSsid(status);
             info.setText(text);
             fill(nets);
-        });
+        }});
     }
 
     private void fill(List<Parse.Net> nets) {
@@ -164,8 +165,8 @@ public class OverlayService extends Service {
             String detail = n.visible ? n.rssi + " dBm · " + (n.freq > 4000 ? "5 ГГц" : "2.4 ГГц") + " · " + label(n.security) : "сохранена, сейчас не видна";
             Button b = Ui.button(this, mark + n.ssid + "\n      " + detail, font);
             b.setTag(n.ssid);
-            b.setOnClickListener(v -> select(n, false));
-            b.setOnLongClickListener(v -> { select(n, true); return true; });
+            b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { select(n, false); }});
+            b.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { select(n, true); return true; }});
             list.addView(b);
             if (n.ssid.equals(focusSsid)) restore = b;
         }
@@ -209,13 +210,13 @@ public class OverlayService extends Service {
         TextView hint = Ui.text(this, "Минимум 8 символов", font - 2, Ui.DIM);
         Button ok = Ui.button(this, "Подключить", font);
         Button cancel = Ui.button(this, "Отмена", font);
-        ok.setOnClickListener(v -> {
+        ok.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             String pw = e.getText().toString();
             if (pw.length() < 8) { hint.setText("Слишком короткий пароль: нужно от 8 символов"); return; }
             closePrompt();
             connect(n, pw);
-        });
-        cancel.setOnClickListener(v -> closePrompt());
+        }});
+        cancel.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closePrompt(); }});
         prompt.addView(e);
         prompt.addView(hint);
         prompt.addView(ok);
@@ -237,15 +238,15 @@ public class OverlayService extends Service {
         busy = true;
         state.setText("Подключение к " + n.ssid + "…");
         // не прерывается при закрытии меню, чтобы успеть вернуть прежнюю сеть
-        work.execute(() -> {
+        work.execute(new Runnable() { @Override public void run() {
             String result = Wifi.connect(n, password);
             SystemClock.sleep(1000);
             load();
-            post(() -> {
+            post(new Runnable() { @Override public void run() {
                 busy = false;
                 state.setText(result);
-            });
-        });
+            }});
+        }});
     }
 
     @Override

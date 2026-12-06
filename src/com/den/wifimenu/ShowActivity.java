@@ -12,6 +12,7 @@ public class ShowActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Wifi.init(this);
+        Wifi.log("ShowActivity hide=" + getIntent().getBooleanExtra("hide", false) + " overlayAllowed=" + Settings.canDrawOverlays(this));
         if (getIntent().getBooleanExtra("hide", false)) {
             stopService(new Intent(this, OverlayService.class));
             finish();
@@ -23,13 +24,13 @@ public class ShowActivity extends Activity {
             finish();
             return;
         }
-        new Thread(() -> {
+        new Thread(new Runnable() { @Override public void run() {
             Wifi.su("appops set " + app.getPackageName() + " SYSTEM_ALERT_WINDOW allow", "appops");
-            runOnUiThread(() -> {
+            runOnUiThread(new Runnable() { @Override public void run() {
                 if (Settings.canDrawOverlays(app)) app.startService(new Intent(app, OverlayService.class));
                 else Toast.makeText(app, "WiFi Menu: нет права показа поверх окон (проверь root)", Toast.LENGTH_LONG).show();
                 finish();
-            });
-        }).start();
+            }});
+        }}).start();
     }
 }

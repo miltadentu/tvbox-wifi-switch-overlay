@@ -30,7 +30,7 @@ public final class Parse {
             if (old == null || n.rssi > old.rssi) best.put(n.ssid, n);
         }
         List<Net> list = new ArrayList<>(best.values());
-        Collections.sort(list, (a, b) -> b.rssi - a.rssi);
+        Collections.sort(list, new Comparator<Net>() { @Override public int compare(Net a, Net b) { return b.rssi - a.rssi; } });
         return list;
     }
 

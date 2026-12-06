@@ -37,13 +37,13 @@ final class Wifi {
             final Process p = new ProcessBuilder("/system/xbin/su", "0", "sh", "-c", command).redirectErrorStream(true).start();
             p.getOutputStream().close();
             final ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            Thread reader = new Thread(() -> {
+            Thread reader = new Thread(new Runnable() { @Override public void run() {
                 try {
                     byte[] b = new byte[4096];
                     int n;
                     while ((n = p.getInputStream().read(b)) > 0) buf.write(b, 0, n);
                 } catch (IOException ignored) { }
-            });
+            }});
             reader.start();
             boolean done = p.waitFor(12, TimeUnit.SECONDS);
             if (!done) p.destroyForcibly();
