@@ -127,7 +127,7 @@ final class Wifi {
     /** Сведения о текущем подключении. */
     static final class Live {
         String ssid, bssid, mac, width, ip, prefix, gw, dns;
-        int rssi, freq, speed;
+        int rssi, freq, speed, txSpeed, rxSpeed, maxSpeed;
         boolean full;
     }
 
@@ -144,6 +144,10 @@ final class Wifi {
         l.rssi = num(Parse.first(status, "RSSI: (-?\\d+)"));
         l.freq = num(Parse.first(status, "Frequency: (\\d+)"));
         l.speed = num(Parse.first(status, "Link speed: (\\d+)"));
+        l.txSpeed = num(Parse.first(status, "(?<!Supported )Tx Link speed: (\\d+)"));
+        l.rxSpeed = num(Parse.first(status, "(?<!Supported )Rx Link speed: (\\d+)")); // -1 = неизвестно
+        l.maxSpeed = num(Parse.first(status, "Max Supported Tx Link speed: (\\d+)"));
+        if (l.txSpeed <= 0) l.txSpeed = l.speed;
         return l;
     }
 
@@ -163,18 +167,37 @@ final class Wifi {
             String dns = part[2].trim().replace("\n", ", ");
             l.dns = dns.isEmpty() ? null : dns;
             String w = Parse.widthFromLink(part[3]);
-            if (w == null) w = Parse.widthFromScan(su("iw dev wlan0 scan dump", "live-scan").out, l.bssid);
+            if (w == null) w = widthFromScanCached(l);
             l.width = w;
         }
         l.full = true;
         return l;
     }
 
+    private static String widthKey, widthVal;
+    private static long widthAt;
+
+    /** Ширина канала точки из кэша сканирования; результат помним 5 минут, чтобы не вызывать su лишний раз. */
+    private static synchronized String widthFromScanCached(Live l) {
+        String key = l.bssid + "|" + l.freq;
+        if (key.equals(widthKey) && System.currentTimeMillis() - widthAt < 300000) return widthVal;
+        String w = Parse.widthFromScan(su("iw dev wlan0 scan dump", "live-scan").out, l.bssid);
+        if (w != null) { widthKey = key; widthVal = w; widthAt = System.currentTimeMillis(); }
+        return w;
+    }
+
+    /** "Скорость": текущая / максимум для этой пары устройств. Это скорость радиоканала (PHY), а не реальный трафик. */
+    static String speedText(Live l) {
+        if (l.txSpeed <= 0) return "—";
+        String cur = l.rxSpeed > 0 ? "↓" + l.rxSpeed + " ↑" + l.txSpeed : String.valueOf(l.txSpeed);
+        return cur + (l.maxSpeed > 0 ? " / " + l.maxSpeed : "") + " Мбит/с";
+    }
+
     /** Компактная шапка меню. */
     static String headerText(Live l) {
         if (l.ssid == null) return "Не подключено";
         return "Сеть: " + l.ssid + " - " + (l.rssi != 0 ? l.rssi + " dBm" : "—") + " - Ch. " + (l.freq > 0 ? String.valueOf(Parse.channel(l.freq)) : "—")
-                + "\nСкорость: " + (l.speed > 0 ? l.speed + " Мбит/с" : "—") + "   Ширина: " + (l.width != null ? l.width + " МГц" : (l.full ? "—" : "…"))
+                + "\nСкорость: " + speedText(l) + "   Ширина: " + (l.width != null ? l.width + " МГц" : (l.full ? "—" : "…"))
                 + "\nIP - " + (l.full ? dash(l.ip) + " - " + dash(l.gw) : "…")
                 + "\nDNS - " + (l.full ? dash(l.dns) : "…");
     }

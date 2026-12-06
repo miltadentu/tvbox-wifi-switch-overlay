@@ -21,7 +21,7 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 40);
         l.setPadding(pad, pad / 2, pad, pad / 2);
-        l.addView(Ui.text(this, "WiFi Menu 0.4.1 — настройки", 24, Ui.ACCENT));
+        l.addView(Ui.text(this, "WiFi Menu 0.4.2 — настройки", 24, Ui.ACCENT));
         l.addView(Ui.text(this, "◄ ► изменить значение. Изменения видны после повторного открытия меню.", 14, Ui.DIM));
         Button first = number(l, "Ширина", "width", 40, 25, 100, 5, " %");
         number(l, "Высота", "height", 90, 30, 100, 5, " %");

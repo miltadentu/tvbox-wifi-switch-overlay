@@ -432,7 +432,7 @@ public class OverlayService extends Service {
             row(rows, "Сигнал", l.rssi != 0 ? l.rssi + " dBm" : null);
             row(rows, "Частота / канал", l.freq > 0 ? l.freq + " МГц · канал " + Parse.channel(l.freq) : null);
             row(rows, "Ширина канала", l.width != null ? l.width + " МГц" : null);
-            row(rows, "Скорость", l.speed > 0 ? l.speed + " Мбит/с" : null);
+            row(rows, "Скорость (текущая / максимум)", l.txSpeed > 0 ? Wifi.speedText(l) : null);
             row(rows, "IP / маска", l.ip == null ? null : l.ip + (l.prefix != null ? "/" + l.prefix : ""));
             row(rows, "Шлюз", l.gw);
             row(rows, "DNS", l.dns);

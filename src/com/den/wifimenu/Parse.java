@@ -112,12 +112,10 @@ public final class Parse {
         return null;
     }
 
-    /** Ширина канала (МГц) из "iw dev wlan0 link": "tx bitrate: 150.0 MBit/s MCS 7 40MHz short GI". */
+    /** Ширина канала (МГц) из "iw dev wlan0 link", если драйвер её сообщает ("... MCS 7 40MHz ..."); иначе null. */
     public static String widthFromLink(String link) {
         Matcher m = Pattern.compile("tx bitrate:[^\\n]*?(\\d+)MHz").matcher(link);
-        if (m.find()) return m.group(1);
-        // ширина в строке не указана: это 20 МГц (HT20 или обычная скорость)
-        return link.contains("tx bitrate:") ? "20" : null;
+        return m.find() ? m.group(1) : null;
     }
 
     /** Ширина канала точки доступа из кэша "iw dev wlan0 scan dump" (как в исходном проекте). */
