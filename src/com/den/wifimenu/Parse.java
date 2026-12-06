@@ -9,6 +9,57 @@ public final class Parse {
         public String ssid, security;
         public int rssi, freq;
         public boolean visible;
+        public long last; // время последнего подключения, 0 если неизвестно
+    }
+
+    /** Событие подключения/отключения. */
+    public static final class Ev {
+        public long t;
+        public boolean connected;
+        public String ssid;
+        public int freq, speed;
+    }
+
+    // startTime=8-13 10:41:42.316, SSID="Gaspar", BSSID=a4:7c:..., durationMillis=1909, ... connectionResult=1, ... mChannelInfo=2462
+    private static final Pattern SYS = Pattern.compile(
+            "startTime=(\\d{1,2})-(\\d{1,2}) (\\d{1,2}):(\\d{1,2}):(\\d{1,2})\\.(\\d+), SSID=\"([^\"]*)\", BSSID=[^,]+, durationMillis=(\\d+),.*?connectionResult=(\\d+),.*?mChannelInfo=(\\d+)");
+
+    /** Успешные подключения из "dumpsys wifi" (история системы с момента загрузки). */
+    public static List<Ev> sysEvents(String out, long now) {
+        List<Ev> list = new ArrayList<>();
+        Matcher m = SYS.matcher(out);
+        while (m.find()) {
+            if (!m.group(9).equals("1")) continue;
+            Calendar c = Calendar.getInstance();
+            c.setTimeInMillis(now);
+            c.set(c.get(Calendar.YEAR), Integer.parseInt(m.group(1)) - 1, Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4)), Integer.parseInt(m.group(5)));
+            c.set(Calendar.MILLISECOND, 0);
+            if (c.getTimeInMillis() > now + 86400000L) c.add(Calendar.YEAR, -1);
+            Ev e = new Ev();
+            e.t = c.getTimeInMillis();
+            e.connected = true;
+            e.ssid = m.group(7);
+            e.freq = Integer.parseInt(m.group(10));
+            list.add(e);
+        }
+        return list;
+    }
+
+    public static int channel(int f) {
+        if (f == 2484) return 14;
+        if (f >= 2412 && f <= 2472) return (f - 2407) / 5;
+        if (f >= 5000 && f <= 5900) return (f - 5000) / 5;
+        return 0;
+    }
+
+    private static final Pattern SECRET = Pattern.compile(
+            "(<string name=\"(?!ConfigKey)[^\"]*(?:Key|Password|Psk|Pin)[^\"]*\">)(.*?)(</string>)",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    /** Скрывает пароли в содержимом WifiConfigStore.xml. */
+    public static String redact(String xml) {
+        return SECRET.matcher(xml).replaceAll("$1***$3");
     }
 
     private static final Pattern SCAN = Pattern.compile(

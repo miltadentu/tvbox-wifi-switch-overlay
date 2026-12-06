@@ -2,11 +2,16 @@ package com.den.wifimenu;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.Toast;
 
-/** Невидимая точка входа для adb/ssh: am start -n com.den.wifimenu/.ShowActivity */
+/**
+ * Точка входа приложения (значок на ТВ-экране) и команды из adb/ssh:
+ *   am start -n com.den.wifimenu/.ShowActivity            - показать меню
+ *   am start -n com.den.wifimenu/.ShowActivity --ez hide true  - скрыть
+ */
 public class ShowActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
@@ -24,13 +29,22 @@ public class ShowActivity extends Activity {
             finish();
             return;
         }
+        // первый запуск: пробуем выдать право сами через root, иначе открываем системный запрос
         new Thread(new Runnable() { @Override public void run() {
             Wifi.su("appops set " + app.getPackageName() + " SYSTEM_ALERT_WINDOW allow", "appops");
             runOnUiThread(new Runnable() { @Override public void run() {
-                if (Settings.canDrawOverlays(app)) app.startService(new Intent(app, OverlayService.class));
-                else Toast.makeText(app, "WiFi Menu: нет права показа поверх окон (проверь root)", Toast.LENGTH_LONG).show();
+                if (Settings.canDrawOverlays(app)) {
+                    app.startService(new Intent(app, OverlayService.class));
+                } else {
+                    Toast.makeText(app, "Разреши WiFi Menu показ поверх других окон и запусти снова", Toast.LENGTH_LONG).show();
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + app.getPackageName())));
+                    } catch (Exception e) {
+                        Wifi.log("overlay permission screen: " + e);
+                    }
+                }
                 finish();
-            }});
-        }}).start();
+            } });
+        } }).start();
     }
 }

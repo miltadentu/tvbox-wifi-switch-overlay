@@ -11,11 +11,60 @@ import java.util.concurrent.TimeUnit;
 /** Все действия с Wi-Fi через "su 0 sh -c <команда>". */
 final class Wifi {
     static final String STORE = "/data/misc/apexdata/com.android.wifi/WifiConfigStore.xml";
+    static final String DEFAULT_DIR = "/storage/emulated/0/Documents";
     private static File logFile;
 
     static void init(Context c) {
         File dir = c.getExternalFilesDir(null);
         if (dir != null) logFile = new File(dir, "wifimenu.log");
+    }
+
+    /** key: "connlogdir" (журнал подключений) или "dbglogdir" (отладочный журнал и диагностика). */
+    static String dir(Context c, String key) {
+        String d = Ui.prefs(c).getString(key, DEFAULT_DIR);
+        return d == null || d.trim().isEmpty() ? DEFAULT_DIR : d.trim();
+    }
+
+    /** Копирует журналы в папки из настроек (прямая запись туда из приложения невозможна, поэтому через root). */
+    static String syncLogs(Context c) {
+        String cd = dir(c, "connlogdir"), dd = dir(c, "dbglogdir");
+        StringBuilder cmd = new StringBuilder("mkdir -p " + Parse.quote(cd) + " " + Parse.quote(dd));
+        File conn = new File(c.getFilesDir(), "connection_log.txt");
+        File diag = new File(c.getFilesDir(), "diag.txt");
+        if (conn.exists()) cmd.append("; cp ").append(Parse.quote(conn.getPath())).append(' ').append(Parse.quote(cd + "/connection_log.txt"))
+                .append("; chmod 666 ").append(Parse.quote(cd + "/connection_log.txt"));
+        if (logFile != null && logFile.exists()) cmd.append("; cp ").append(Parse.quote(logFile.getPath())).append(' ').append(Parse.quote(dd + "/wifimenu.log"))
+                .append("; chmod 666 ").append(Parse.quote(dd + "/wifimenu.log"));
+        if (diag.exists()) cmd.append("; cp ").append(Parse.quote(diag.getPath())).append(' ').append(Parse.quote(dd + "/diag.txt"))
+                .append("; chmod 666 ").append(Parse.quote(dd + "/diag.txt"));
+        Result r = su(cmd.toString(), "sync");
+        return r.code == 0 ? "Журналы скопированы:\n" + cd + "\n" + dd : "Не удалось скопировать журналы (код " + r.code + "): " + r.out.trim();
+    }
+
+    /** Системные успешные подключения (dumpsys wifi). */
+    static List<Parse.Ev> systemEvents() {
+        List<Parse.Ev> l = Parse.sysEvents(su("dumpsys wifi", "dumpsys").out, System.currentTimeMillis());
+        log("dumpsys wifi: событий подключения " + l.size());
+        return l;
+    }
+
+    /** Сводка для диагностики: пароли скрыты. Сохраняется в diag.txt в папке отладочного журнала. */
+    static String writeDiag(Context c) {
+        StringBuilder sb = new StringBuilder("WifiMenu diag " + new Date() + "\n");
+        sb.append("== cmd wifi list-networks\n").append(su("cmd wifi list-networks", "diag").out);
+        sb.append("== WifiConfigStore.xml (пароли скрыты)\n").append(Parse.redact(su("cat " + STORE, "diag").out));
+        String d = su("dumpsys wifi", "diag").out;
+        sb.append("\n== dumpsys wifi: строки со startTime= (первые 40)\n");
+        int n = 0;
+        for (String line : d.split("\n")) if (line.contains("startTime=") && n++ < 40) sb.append(line).append('\n');
+        sb.append("== разобрано системных событий: ").append(Parse.sysEvents(d, System.currentTimeMillis()).size()).append('\n');
+        sb.append("== собственная история: ").append(History.read(c).size()).append(" событий\n");
+        try (FileWriter w = new FileWriter(new File(c.getFilesDir(), "diag.txt"), false)) {
+            w.write(sb.toString());
+        } catch (IOException e) {
+            return "Ошибка записи: " + e;
+        }
+        return syncLogs(c);
     }
 
     static synchronized void log(String s) {
@@ -122,9 +171,9 @@ final class Wifi {
         su(cmd, "connect " + n.ssid);
     }
 
-    private static boolean waitFor(String ssid) throws InterruptedException {
-        Thread.sleep(2000);
-        for (int i = 0; i < 20; i++) {
+    private static boolean waitFor(String ssid, int secs) throws InterruptedException {
+        Thread.sleep(1500);
+        for (int i = 0; i < secs; i++) {
             if (ssid.equals(Parse.connectedSsid(status()))
                     && su("ip -4 addr show wlan0", "ip").out.contains("inet ")) return true;
             Thread.sleep(1000);
@@ -138,11 +187,15 @@ final class Wifi {
             Map<String, String> before = saved();
             String previous = Parse.connectedSsid(status());
             boolean known = before.containsKey(n.security + "|" + n.ssid);
-            log("connect start " + n.ssid + " " + n.security);
-            send(n, password);
-            if (waitFor(n.ssid)) {
-                log("connect ok " + n.ssid);
-                return "Подключено: " + n.ssid;
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                log("connect attempt " + attempt + " " + n.ssid + " " + n.security + " known=" + known);
+                send(n, password);
+                if (waitFor(n.ssid, attempt == 1 ? 14 : 20)) {
+                    log("connect ok " + n.ssid + " attempt " + attempt);
+                    return "Подключено: " + n.ssid;
+                }
+                String st = status().replace('\n', ' ');
+                log("connect attempt " + attempt + " failed; status: " + st.substring(0, Math.min(160, st.length())));
             }
             log("connect FAILED " + n.ssid);
             if (!known) {

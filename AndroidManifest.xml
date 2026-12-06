@@ -1,20 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.den.wifimenu" android:versionCode="2" android:versionName="0.2">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.den.wifimenu" android:versionCode="3" android:versionName="0.3">
     <!-- targetSdk 25: нет ограничений на фоновые службы; всё привилегированное идёт через root -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="25" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <application android:label="WiFi Menu" android:icon="@drawable/icon" android:banner="@drawable/banner" android:allowBackup="false">
-        <activity android:name=".SettingsActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <activity android:name=".ShowActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" android:taskAffinity="" android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ShowActivity" android:exported="true" android:theme="@android:style/Theme.Translucent.NoTitleBar"
-            android:excludeFromRecents="true" android:taskAffinity="" android:noHistory="true" />
+        <activity android:name=".SettingsActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:windowSoftInputMode="adjustResize" />
+        <receiver android:name=".WifiStateReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.net.wifi.STATE_CHANGE" />
+            </intent-filter>
+        </receiver>
         <service android:name=".OverlayService" android:exported="false" />
     </application>
 </manifest>

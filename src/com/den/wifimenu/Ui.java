@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.drawable.*;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 
 final class Ui {
@@ -59,5 +60,30 @@ final class Ui {
         p.setMargins(0, dp(c, 3), 0, dp(c, 3));
         b.setLayoutParams(p);
         return b;
+    }
+
+    static void click(View v, final Runnable r) {
+        v.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View x) { r.run(); } });
+    }
+
+    /** Кнопка-значок с рамкой фокуса для пульта. */
+    static ImageButton icon(Context c, int res) {
+        ImageButton b = new ImageButton(c);
+        b.setImageResource(res);
+        b.setColorFilter(TEXT);
+        b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        b.setPadding(dp(c, 8), dp(c, 8), dp(c, 8), dp(c, 8));
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, box(c, 0xFF1F5C73, ACCENT));
+        bg.addState(new int[]{}, box(c, 0x22FFFFFF, Color.TRANSPARENT));
+        b.setBackground(bg);
+        return b;
+    }
+
+    static StateListDrawable focusBg(Context c) {
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_focused}, box(c, 0xFF1F5C73, ACCENT));
+        bg.addState(new int[]{}, box(c, 0x00000000, Color.TRANSPARENT));
+        return bg;
     }
 }
