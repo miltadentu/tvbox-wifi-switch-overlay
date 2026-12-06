@@ -21,12 +21,13 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 40);
         l.setPadding(pad, pad / 2, pad, pad / 2);
-        l.addView(Ui.text(this, "WiFi Menu 0.3 — настройки", 24, Ui.ACCENT));
+        l.addView(Ui.text(this, "WiFi Menu 0.4 — настройки", 24, Ui.ACCENT));
         l.addView(Ui.text(this, "◄ ► изменить значение. Изменения видны после повторного открытия меню.", 14, Ui.DIM));
         Button first = number(l, "Ширина", "width", 40, 25, 100, 5, " %");
         number(l, "Высота", "height", 90, 30, 100, 5, " %");
         number(l, "Непрозрачность", "alpha", 90, 30, 100, 5, " %");
         number(l, "Размер шрифта", "font", 16, 10, 30, 1, "");
+        number(l, "Время сканирования", "scansec", 4, 2, 15, 1, " с");
         position(l);
 
         l.addView(Ui.text(this, "Журналы", 20, Ui.ACCENT));
@@ -60,6 +61,8 @@ public class SettingsActivity extends Activity {
         } });
         l.addView(open);
         l.addView(result);
+        l.addView(Ui.text(this, "Подсказки по управлению меню", 20, Ui.ACCENT));
+        l.addView(Ui.text(this, "OK на сети — подключиться.\nДолгое OK на сети — подробности о ней (текущие и исторические данные), кнопки «Новый пароль» и «Забыть сеть».\nШестерёнка — эти настройки, часы со стрелкой — история подключений.\nНазад — вернуться или закрыть меню.\nИстория подключений ведётся службой наблюдения: она стартует при загрузке бокса и записывает все переключения Wi-Fi, в том числе системные.", 14, Ui.DIM));
         ScrollView s = new ScrollView(this);
         s.setBackgroundColor(0xFF101C28);
         s.addView(l);

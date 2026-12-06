@@ -2,6 +2,7 @@ package com.den.wifimenu;
 
 import android.app.Service;
 import android.content.*;
+import android.content.res.ColorStateList;
 import android.graphics.PixelFormat;
 import android.os.*;
 import android.text.InputType;
@@ -19,13 +20,14 @@ public class OverlayService extends Service {
     private ExecutorService scanExec, connExec;
     private WindowManager wm;
     private FrameLayout root;
-    private LinearLayout main, list, prompt, historyBox, historyList;
+    private LinearLayout main, list, prompt, historyBox, historyList, detailBox, detailList;
     private TextView info, state;
-    private Button rescan;
+    private Button rescan, forgetBtn;
+    private ProgressBar bar;
     private float font;
     private volatile boolean scanning, connecting;
     private volatile List<Parse.Ev> sysEvents;
-    private boolean alive, firstFill = true;
+    private boolean alive, firstFill = true, haveFull, forgetArmed;
     private Map<String, String> saved = new HashMap<>();
     private String current, focusSsid;
 
@@ -41,6 +43,7 @@ public class OverlayService extends Service {
 
     private void show() {
         Wifi.init(this);
+        startService(new Intent(this, WatchService.class));
         alive = true;
         scanExec = Executors.newSingleThreadExecutor();
         connExec = Executors.newSingleThreadExecutor();
@@ -84,12 +87,19 @@ public class OverlayService extends Service {
         Ui.click(rescan, new Runnable() { @Override public void run() { refresh(); } });
         Ui.click(close, new Runnable() { @Override public void run() { stopSelf(); } });
 
-        state = Ui.text(this, "Загрузка…", font, Ui.ACCENT);
+        bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(1000);
+        bar.setProgressTintList(ColorStateList.valueOf(Ui.ACCENT));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x33FFFFFF));
+        bar.setVisibility(View.INVISIBLE);
+        state = Ui.text(this, "", font, Ui.ACCENT);
+        state.setVisibility(View.GONE);
         info = Ui.text(this, "", font - 2, Ui.DIM);
         list = column();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list);
         main.addView(header);
+        main.addView(bar, new LinearLayout.LayoutParams(-1, Ui.dp(this, 3)));
         main.addView(info);
         main.addView(state);
         main.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -123,6 +133,11 @@ public class OverlayService extends Service {
         return l;
     }
 
+    private void setState(String t) {
+        state.setText(t == null ? "" : t);
+        state.setVisibility(t == null || t.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private void openSettings() {
         Intent i = new Intent(this, SettingsActivity.class);
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -133,6 +148,7 @@ public class OverlayService extends Service {
     private void back() {
         if (prompt != null) closePrompt();
         else if (historyBox != null) closeHistory();
+        else if (detailBox != null) closeDetail();
         else stopSelf();
     }
 
@@ -140,21 +156,30 @@ public class OverlayService extends Service {
         ui.post(new Runnable() { @Override public void run() { if (alive) r.run(); } });
     }
 
+    private void progress(final int permille) {
+        post(new Runnable() { @Override public void run() { bar.setProgress(permille); } });
+    }
+
     /** Поиск сетей. Не мешает подключению: пока идёт подключение, поиск пропускается. */
     private void refresh() {
         if (scanning || connecting || !alive) return;
         scanning = true;
-        state.setText("Поиск сетей…");
+        bar.setProgress(0);
+        bar.setVisibility(View.VISIBLE);
+        final int total = Ui.prefs(this).getInt("scansec", 4) * 1000;
         scanExec.execute(new Runnable() { @Override public void run() {
             load();
             if (!connecting) {
                 Wifi.startScan();
-                for (int i = 0; i < 8 && !connecting; i++) SystemClock.sleep(500);
+                for (int t = 0; t < total && !connecting; t += 200) {
+                    SystemClock.sleep(200);
+                    progress((t + 200) * 1000 / total);
+                }
                 if (!connecting) load();
             }
             post(new Runnable() { @Override public void run() {
                 scanning = false;
-                if (!connecting) state.setText("OK — подключить, долгое OK — новый пароль");
+                bar.setVisibility(View.INVISIBLE);
             } });
         } });
     }
@@ -162,23 +187,63 @@ public class OverlayService extends Service {
     /** Выполняется в фоновом потоке. */
     private void load() {
         final String status = Wifi.status();
-        final String text = Wifi.info(status);
+        final Wifi.Live fast = Wifi.liveFast(status);
+        // текущая сеть известна сразу, не дожидаясь результатов поиска
+        post(new Runnable() { @Override public void run() { quick(fast); } });
+        final Wifi.Live live = Wifi.liveFull(status);
         final Map<String, String> s = Wifi.saved();
         final List<Parse.Net> nets = Wifi.scanResults();
-        if (sysEvents == null) sysEvents = Wifi.systemEvents();
-        // резерв: если приёмник системных событий не сработал, фиксируем текущее подключение здесь
-        String now = Parse.connectedSsid(status);
-        if (now != null && !now.equals(History.lastSsid(this))) {
-            History.setLastSsid(this, now);
-            String f = Parse.first(status, "Frequency: (\\d+)"), sp = Parse.first(status, "Link speed: (\\d+)");
-            History.add(this, true, now, f == null ? 0 : Integer.parseInt(f), sp == null ? 0 : Integer.parseInt(sp));
+        // резерв: если системное событие не пришло, фиксируем текущее подключение здесь
+        if (live.ssid != null && !live.ssid.equals(History.lastSsid(this))) WifiStateReceiver.recordConnected(this, live.ssid, status);
+        publish(live, s, nets);
+        if (sysEvents == null) {
+            sysEvents = Wifi.systemEvents();
+            publish(live, s, nets);
         }
+    }
+
+    private void quick(Wifi.Live fast) {
+        if (haveFull) return;
+        current = fast.ssid;
+        info.setText(Wifi.headerText(fast));
+        if (list.getChildCount() == 0 && fast.ssid != null) {
+            Parse.Net n = new Parse.Net();
+            n.ssid = fast.ssid;
+            n.rssi = fast.rssi;
+            n.freq = fast.freq;
+            n.security = "";
+            n.visible = true;
+            fill(Collections.singletonList(n), new ArrayList<Parse.Net>());
+        }
+    }
+
+    private void publish(final Wifi.Live live, final Map<String, String> s, List<Parse.Net> nets) {
         Map<String, Long> last = History.lastConnected(this, sysEvents);
         Set<String> seen = new HashSet<>();
+        Parse.Net cur = null;
+        final List<Parse.Net> vis = new ArrayList<>();
         for (Parse.Net n : nets) {
             seen.add(n.ssid);
             Long t = last.get(n.ssid);
             n.last = t == null ? 0 : t;
+            if (n.ssid.equals(live.ssid)) cur = n; else vis.add(n);
+        }
+        if (live.ssid != null) {
+            if (cur == null) {
+                cur = new Parse.Net();
+                cur.ssid = live.ssid;
+                cur.rssi = live.rssi;
+                cur.freq = live.freq;
+                cur.visible = true;
+                cur.security = "";
+                for (String key : s.keySet()) {
+                    String[] k = key.split("\\|", 2);
+                    if (k[1].equals(live.ssid) && (cur.security.isEmpty() || k[0].equals("wpa2"))) cur.security = k[0];
+                }
+            }
+            cur.last = System.currentTimeMillis();
+            vis.add(0, cur); // подключённая сеть всегда первая
+            seen.add(live.ssid);
         }
         final List<Parse.Net> old = new ArrayList<>();
         for (String key : s.keySet()) {
@@ -200,25 +265,29 @@ public class OverlayService extends Service {
         });
         post(new Runnable() { @Override public void run() {
             saved = s;
-            current = Parse.connectedSsid(status);
-            info.setText(text);
-            fill(nets, old);
+            current = live.ssid;
+            haveFull = true;
+            info.setText(Wifi.headerText(live));
+            fill(vis, old);
         } });
     }
 
     private void addNet(final Parse.Net n, boolean old) {
-        String mark = n.ssid.equals(current) ? "● " : saved.containsKey(n.security + "|" + n.ssid) ? "★ " : "    ";
+        boolean cur = n.ssid.equals(current);
+        String mark = cur ? "✓ " : saved.containsKey(n.security + "|" + n.ssid) ? "★ " : "    ";
         String detail;
         if (!old) {
-            detail = n.rssi + " dBm · " + (n.freq > 4000 ? "5 ГГц" : "2.4 ГГц") + " · " + label(n.security);
+            detail = n.rssi + " dBm · " + (n.freq > 4000 ? "5 ГГц" : "2.4 ГГц");
+            String l = label(n.security);
+            if (!l.isEmpty()) detail += " · " + l;
         } else {
             detail = n.last > 0 ? "подключались: " + new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US).format(new Date(n.last))
                     : "сохранена, время подключения неизвестно";
         }
         Button b = Ui.button(this, mark + n.ssid + "\n      " + detail, font);
         b.setTag(n.ssid);
-        b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { select(n, false); } });
-        b.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { select(n, true); return true; } });
+        b.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { select(n); } });
+        b.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { openDetail(n); return true; } });
         list.addView(b);
     }
 
@@ -235,14 +304,13 @@ public class OverlayService extends Service {
             for (Parse.Net n : old) addNet(n, true);
         }
         View restore = focusSsid == null ? null : list.findViewWithTag(focusSsid);
-        if (prompt == null && historyBox == null) {
+        if (prompt == null && historyBox == null && detailBox == null) {
             if (focused != null) {
                 if (restore != null) restore.requestFocus();
                 else if (list.getChildCount() > 0) list.getChildAt(0).requestFocus();
             } else if (takeFocus && list.getChildCount() > 0) {
                 firstFill = false;
-                View cur = list.findViewWithTag(current);
-                (cur != null ? cur : list.getChildAt(0)).requestFocus();
+                list.getChildAt(0).requestFocus();
             }
         }
     }
@@ -253,16 +321,23 @@ public class OverlayService extends Service {
             case "owe": return "OWE";
             case "wpa3": return "WPA3";
             case "wpa2": return "WPA2";
+            case "": return "";
             default: return "не поддерживается";
         }
     }
 
-    private void select(Parse.Net n, boolean newPassword) {
-        if (connecting) { state.setText("Идёт подключение, подожди…"); return; }
-        if (n.security.equals("unsupported")) { state.setText("WEP и корпоративные сети не поддерживаются"); return; }
-        if (n.ssid.equals(current) && !newPassword) { state.setText("Уже подключено к " + n.ssid); return; }
-        String pw = saved.get(n.security + "|" + n.ssid);
-        if (n.security.startsWith("wpa") && (newPassword || pw == null || pw.isEmpty())) askPassword(n);
+    private boolean isSaved(String ssid) {
+        for (String key : saved.keySet()) if (key.endsWith("|" + ssid)) return true;
+        return false;
+    }
+
+    private void select(Parse.Net n) {
+        if (connecting) { setState("Идёт подключение, подожди…"); return; }
+        if (n.security.equals("unsupported")) { setState("WEP и корпоративные сети не поддерживаются"); return; }
+        if (n.ssid.equals(current)) { setState("Уже подключено к " + n.ssid); return; }
+        String sec = n.security.isEmpty() ? "wpa2" : n.security;
+        String pw = saved.get(sec + "|" + n.ssid);
+        if (sec.startsWith("wpa") && (pw == null || pw.isEmpty())) askPassword(n);
         else connect(n, pw);
     }
 
@@ -284,6 +359,7 @@ public class OverlayService extends Service {
             String pw = e.getText().toString();
             if (pw.length() < 8) { hint.setText("Слишком короткий пароль: нужно от 8 символов"); return; }
             closePrompt();
+            if (n.security.isEmpty()) n.security = "wpa2";
             connect(n, pw);
         } });
         Ui.click(cancel, new Runnable() { @Override public void run() { closePrompt(); } });
@@ -304,8 +380,146 @@ public class OverlayService extends Service {
         if (v != null) v.requestFocus();
     }
 
+    // ---------- подробности о сети (долгое OK) ----------
+
+    private void openDetail(final Parse.Net n) {
+        if (detailBox != null || prompt != null || historyBox != null) return;
+        focusSsid = n.ssid;
+        forgetArmed = false;
+        detailBox = column();
+        detailBox.addView(Ui.text(this, n.ssid, font + 2, Ui.ACCENT));
+        LinearLayout row = new LinearLayout(this);
+        Button back = Ui.button(this, "Назад", font);
+        forgetBtn = Ui.button(this, "Забыть сеть", font);
+        Ui.click(back, new Runnable() { @Override public void run() { closeDetail(); } });
+        Ui.click(forgetBtn, new Runnable() { @Override public void run() { onForget(n); } });
+        row.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!n.security.equals("open") && !n.security.equals("owe") && !n.security.equals("unsupported")) {
+            Button pw = Ui.button(this, "Новый пароль", font);
+            Ui.click(pw, new Runnable() { @Override public void run() { closeDetail(); askPassword(n); } });
+            row.addView(pw, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        row.addView(forgetBtn, new LinearLayout.LayoutParams(0, -2, 1));
+        detailBox.addView(row);
+        detailList = column();
+        detailList.addView(Ui.text(this, "Загрузка…", font, Ui.DIM));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(detailList);
+        detailBox.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        main.setVisibility(View.GONE);
+        root.addView(detailBox);
+        back.requestFocus();
+        scanExec.execute(new Runnable() { @Override public void run() {
+            final List<String> rows = buildDetail(n);
+            post(new Runnable() { @Override public void run() { fillDetail(rows); } });
+        } });
+    }
+
+    private static void row(List<String> rows, String label, String value) {
+        if (value != null && !value.isEmpty()) rows.add(label + ": " + value);
+    }
+
+    /** Фоновый поток. */
+    private List<String> buildDetail(Parse.Net n) {
+        List<String> rows = new ArrayList<>();
+        SimpleDateFormat f = new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US);
+        Wifi.Live l = Wifi.liveFull(Wifi.status());
+        boolean cur = n.ssid.equals(l.ssid);
+        if (cur) {
+            rows.add("Состояние: подключено");
+            row(rows, "BSSID точки", l.bssid);
+            row(rows, "MAC устройства", l.mac);
+            row(rows, "Сигнал", l.rssi != 0 ? l.rssi + " dBm" : null);
+            row(rows, "Частота / канал", l.freq > 0 ? l.freq + " МГц · канал " + Parse.channel(l.freq) : null);
+            row(rows, "Ширина канала", l.width != null ? l.width + " МГц" : null);
+            row(rows, "Скорость", l.speed > 0 ? l.speed + " Мбит/с" : null);
+            row(rows, "IP / маска", l.ip == null ? null : l.ip + (l.prefix != null ? "/" + l.prefix : ""));
+            row(rows, "Шлюз", l.gw);
+            row(rows, "DNS", l.dns);
+        } else {
+            rows.add("Состояние: " + (n.visible ? "доступна" : "вне зоны видимости"));
+            if (n.visible) {
+                row(rows, "Сигнал", n.rssi + " dBm");
+                row(rows, "Частота / канал", n.freq + " МГц · канал " + Parse.channel(n.freq));
+            }
+        }
+        row(rows, "Защита", label(n.security));
+        rows.add("Сохранена в системе: " + (isSaved(n.ssid) ? "да" : "нет"));
+        if (sysEvents == null) sysEvents = Wifi.systemEvents();
+        List<Parse.Ev> mine = new ArrayList<>();
+        for (Parse.Ev e : History.merged(this, sysEvents)) if (e.ssid.equals(n.ssid)) mine.add(e);
+        rows.add("— История —");
+        if (mine.isEmpty()) {
+            rows.add("Записей пока нет");
+        } else {
+            int connects = 0;
+            Parse.Ev lastC = null, lastD = null;
+            for (Parse.Ev e : mine) {
+                if (e.connected) { connects++; if (lastC == null) lastC = e; }
+                else if (lastD == null) lastD = e;
+            }
+            if (lastC != null) rows.add("Последнее подключение: " + f.format(new Date(lastC.t)));
+            if (lastD != null) rows.add("Последнее отключение: " + f.format(new Date(lastD.t)));
+            rows.add("Подключений в истории: " + connects);
+            int shown = 0;
+            for (Parse.Ev e : mine) {
+                if (shown++ >= 12) break;
+                String t = (e.connected ? "▲ " : "▼ ") + f.format(new Date(e.t));
+                if (e.connected && e.freq > 0) t += " · канал " + Parse.channel(e.freq) + (e.speed > 0 ? " · " + e.speed + " Мбит/с" : "");
+                rows.add(t);
+            }
+        }
+        return rows;
+    }
+
+    private void fillDetail(List<String> rows) {
+        if (detailList == null) return;
+        detailList.removeAllViews();
+        for (String r : rows) {
+            int color = r.startsWith("▲") ? 0xFF81C784 : r.startsWith("▼") ? 0xFFE57373 : r.startsWith("—") ? Ui.ACCENT : Ui.TEXT;
+            TextView tv = Ui.text(this, r, font - 1, color);
+            tv.setFocusable(true);
+            tv.setBackground(Ui.focusBg(this));
+            detailList.addView(tv);
+        }
+    }
+
+    private void closeDetail() {
+        if (detailBox == null) return;
+        root.removeView(detailBox);
+        detailBox = null;
+        detailList = null;
+        main.setVisibility(View.VISIBLE);
+        View v = focusSsid == null ? null : list.findViewWithTag(focusSsid);
+        if (v != null) v.requestFocus(); else rescan.requestFocus();
+    }
+
+    private void onForget(final Parse.Net n) {
+        if (connecting) return;
+        if (!isSaved(n.ssid)) { forgetBtn.setText("Сеть не сохранена"); return; }
+        if (!forgetArmed) {
+            forgetArmed = true;
+            forgetBtn.setText("Нажми ещё раз: забыть");
+            return;
+        }
+        closeDetail();
+        connecting = true;
+        setState("Забываю сеть " + n.ssid + "…");
+        connExec.execute(new Runnable() { @Override public void run() {
+            final boolean ok = Wifi.forget(n.ssid);
+            SystemClock.sleep(500);
+            load();
+            post(new Runnable() { @Override public void run() {
+                connecting = false;
+                setState(ok ? "Сеть забыта: " + n.ssid : "Не удалось забыть: " + n.ssid);
+            } });
+        } });
+    }
+
+    // ---------- история ----------
+
     private void openHistory() {
-        if (historyBox != null || prompt != null) return;
+        if (historyBox != null || prompt != null || detailBox != null) return;
         historyBox = column();
         historyBox.addView(Ui.text(this, "История подключений", font + 2, Ui.ACCENT));
         Button back = Ui.button(this, "Назад", font);
@@ -330,7 +544,7 @@ public class OverlayService extends Service {
         if (historyList == null) return;
         historyList.removeAllViews();
         if (evs.isEmpty()) {
-            historyList.addView(Ui.text(this, "Пока нет записей. История копится с момента первого запуска.", font, Ui.DIM));
+            historyList.addView(Ui.text(this, "Пока нет записей. История копится службой наблюдения.", font, Ui.DIM));
             return;
         }
         SimpleDateFormat f = new SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US);
@@ -357,7 +571,7 @@ public class OverlayService extends Service {
 
     private void connect(final Parse.Net n, final String password) {
         connecting = true;
-        state.setText("Подключение к " + n.ssid + "…");
+        setState("Подключение к " + n.ssid + "…");
         final Context app = getApplicationContext();
         // не прерывается при закрытии меню, чтобы успеть вернуть прежнюю сеть
         connExec.execute(new Runnable() { @Override public void run() {
@@ -367,7 +581,7 @@ public class OverlayService extends Service {
             load();
             post(new Runnable() { @Override public void run() {
                 connecting = false;
-                state.setText(result);
+                setState(result);
             } });
         } });
     }

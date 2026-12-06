@@ -57,6 +57,7 @@ final class Wifi {
         sb.append("\n== dumpsys wifi: строки со startTime= (первые 40)\n");
         int n = 0;
         for (String line : d.split("\n")) if (line.contains("startTime=") && n++ < 40) sb.append(line).append('\n');
+        sb.append("== iw dev wlan0 info\n").append(su("iw dev wlan0 info", "diag").out);
         sb.append("== разобрано системных событий: ").append(Parse.sysEvents(d, System.currentTimeMillis()).size()).append('\n');
         sb.append("== собственная история: ").append(History.read(c).size()).append(" событий\n");
         try (FileWriter w = new FileWriter(new File(c.getFilesDir(), "diag.txt"), false)) {
@@ -118,16 +119,71 @@ final class Wifi {
         su("cmd wifi start-scan", "start-scan");
     }
 
-    static String info(String status) {
-        String ssid = Parse.connectedSsid(status);
-        if (ssid == null) return "Не подключено";
-        String ip = Parse.first(su("ip -4 addr show wlan0", "ip").out, "inet (\\S+)");
-        String gw = Parse.first(su("ip route show table all", "route").out, "^default via (\\S+) dev wlan0");
-        String dns = su("getprop net.dns1; getprop net.dns2", "dns").out.trim().replace("\n", ", ");
-        return "Сеть: " + ssid
-                + "\nСигнал: " + dash(Parse.first(status, "RSSI: (-?\\d+)")) + " dBm,  частота: " + dash(Parse.first(status, "Frequency: (\\d+)")) + " МГц"
-                + "\nСкорость: " + dash(Parse.first(status, "Link speed: (\\d+)")) + " Мбит/с"
-                + "\nIP: " + dash(ip) + "\nШлюз: " + dash(gw) + "\nDNS: " + dash(dns.isEmpty() ? null : dns);
+    /** Сведения о текущем подключении. */
+    static final class Live {
+        String ssid, bssid, mac, width, ip, prefix, gw, dns;
+        int rssi, freq, speed;
+        boolean full;
+    }
+
+    private static int num(String s) {
+        try { return s == null ? 0 : Integer.parseInt(s); } catch (NumberFormatException e) { return 0; }
+    }
+
+    /** Только из вывода "cmd wifi status" (без вызова su). */
+    static Live liveFast(String status) {
+        Live l = new Live();
+        l.ssid = Parse.connectedSsid(status);
+        l.bssid = Parse.first(status, "BSSID: ([0-9a-fA-F:]{17})");
+        l.mac = Parse.first(status, "MAC: ([0-9a-fA-F:]{17})");
+        l.rssi = num(Parse.first(status, "RSSI: (-?\\d+)"));
+        l.freq = num(Parse.first(status, "Frequency: (\\d+)"));
+        l.speed = num(Parse.first(status, "Link speed: (\\d+)"));
+        return l;
+    }
+
+    /** Дополняет IP, шлюз, DNS и ширину канала одним вызовом su. */
+    static Live liveFull(String status) {
+        Live l = liveFast(status);
+        if (l.ssid == null) return l;
+        String out = su("ip -4 addr show wlan0; echo '#--'; ip route show table all; echo '#--'; getprop net.dns1; getprop net.dns2; echo '#--'; iw dev wlan0 info", "live").out;
+        String[] part = out.split("#--\\n?", -1);
+        if (part.length >= 4) {
+            String ip = Parse.first(part[0], "inet (\\S+)");
+            if (ip != null) {
+                l.ip = ip.split("/")[0];
+                l.prefix = ip.contains("/") ? ip.split("/")[1] : null;
+            }
+            l.gw = Parse.first(part[1], "^default via (\\S+) dev wlan0");
+            String dns = part[2].trim().replace("\n", ", ");
+            l.dns = dns.isEmpty() ? null : dns;
+            String w = Parse.first(part[3], "width: (\\d+) MHz");
+            l.width = w;
+        }
+        l.full = true;
+        return l;
+    }
+
+    /** Компактная шапка меню. */
+    static String headerText(Live l) {
+        if (l.ssid == null) return "Не подключено";
+        return "Сеть: " + l.ssid + " - " + (l.rssi != 0 ? l.rssi + " dBm" : "—") + " - Ch. " + (l.freq > 0 ? String.valueOf(Parse.channel(l.freq)) : "—")
+                + "\nСкорость: " + (l.speed > 0 ? l.speed + " Мбит/с" : "—") + "   Ширина: " + (l.width != null ? l.width + " МГц" : (l.full ? "—" : "…"))
+                + "\nIP - " + (l.full ? dash(l.ip) + " - " + dash(l.gw) : "…")
+                + "\nDNS - " + (l.full ? dash(l.dns) : "…");
+    }
+
+    /** Забыть все записи сети с таким именем. */
+    static boolean forget(String ssid) {
+        String out = su("cmd wifi list-networks", "list").out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^(\\d+)\\s+" + java.util.regex.Pattern.quote(ssid) + "\\s+\\S+\\s*$").matcher(out);
+        boolean any = false, ok = true;
+        while (m.find()) {
+            any = true;
+            ok &= su("cmd wifi forget-network " + m.group(1), "forget").code == 0;
+        }
+        log("forget " + ssid + " found=" + any + " ok=" + ok);
+        return any && ok;
     }
 
     private static String dash(String s) {

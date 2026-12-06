@@ -24,6 +24,7 @@ public class ShowActivity extends Activity {
             return;
         }
         final android.content.Context app = getApplicationContext();
+        app.startService(new Intent(app, WatchService.class));
         if (Settings.canDrawOverlays(app)) {
             app.startService(new Intent(app, OverlayService.class));
             finish();
