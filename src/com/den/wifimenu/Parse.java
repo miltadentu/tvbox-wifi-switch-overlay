@@ -111,4 +111,27 @@ public final class Parse {
         if (s != null && s.length() >= 2 && s.startsWith("\"") && s.endsWith("\"")) return s.substring(1, s.length() - 1);
         return null;
     }
+
+    /** Ширина канала (МГц) из "iw dev wlan0 link": "tx bitrate: 150.0 MBit/s MCS 7 40MHz short GI". */
+    public static String widthFromLink(String link) {
+        Matcher m = Pattern.compile("tx bitrate:[^\\n]*?(\\d+)MHz").matcher(link);
+        if (m.find()) return m.group(1);
+        // ширина в строке не указана: это 20 МГц (HT20 или обычная скорость)
+        return link.contains("tx bitrate:") ? "20" : null;
+    }
+
+    /** Ширина канала точки доступа из кэша "iw dev wlan0 scan dump" (как в исходном проекте). */
+    public static String widthFromScan(String dump, String bssid) {
+        if (bssid == null) return null;
+        for (String block : dump.split("(?m)^BSS ")) {
+            if (!block.toLowerCase().startsWith(bssid.toLowerCase())) continue;
+            String vht = first(block, "channel width:\\s*(\\d+)\\s*\\(");
+            if ("1".equals(vht)) return "80";
+            if ("2".equals(vht) || "3".equals(vht)) return "160";
+            String off = first(block, "secondary channel offset:\\s*(.*)");
+            if (off != null && !off.trim().startsWith("no")) return "40";
+            return block.contains("HT operation") || block.contains("VHT operation") ? "20" : null;
+        }
+        return null;
+    }
 }

@@ -57,7 +57,12 @@ final class Wifi {
         sb.append("\n== dumpsys wifi: строки со startTime= (первые 40)\n");
         int n = 0;
         for (String line : d.split("\n")) if (line.contains("startTime=") && n++ < 40) sb.append(line).append('\n');
-        sb.append("== iw dev wlan0 info\n").append(su("iw dev wlan0 info", "diag").out);
+        sb.append("== iw dev wlan0 link\n").append(su("iw dev wlan0 link", "diag").out);
+        String dump = su("iw dev wlan0 scan dump", "diag").out;
+        String bssid = Parse.first(su("cmd wifi status", "diag").out, "BSSID: ([0-9a-fA-F:]{17})");
+        sb.append("== iw scan dump: блок текущей точки\n");
+        if (bssid != null) for (String blk : dump.split("(?m)^BSS ")) if (blk.toLowerCase().startsWith(bssid.toLowerCase())) sb.append("BSS ").append(blk);
+        sb.append("== ширина: link=").append(Parse.widthFromLink(su("iw dev wlan0 link", "diag").out)).append(" scan=").append(Parse.widthFromScan(dump, bssid)).append('\n');
         sb.append("== разобрано системных событий: ").append(Parse.sysEvents(d, System.currentTimeMillis()).size()).append('\n');
         sb.append("== собственная история: ").append(History.read(c).size()).append(" событий\n");
         try (FileWriter w = new FileWriter(new File(c.getFilesDir(), "diag.txt"), false)) {
@@ -146,7 +151,7 @@ final class Wifi {
     static Live liveFull(String status) {
         Live l = liveFast(status);
         if (l.ssid == null) return l;
-        String out = su("ip -4 addr show wlan0; echo '#--'; ip route show table all; echo '#--'; getprop net.dns1; getprop net.dns2; echo '#--'; iw dev wlan0 info", "live").out;
+        String out = su("ip -4 addr show wlan0; echo '#--'; ip route show table all; echo '#--'; getprop net.dns1; getprop net.dns2; echo '#--'; iw dev wlan0 link", "live").out;
         String[] part = out.split("#--\\n?", -1);
         if (part.length >= 4) {
             String ip = Parse.first(part[0], "inet (\\S+)");
@@ -157,7 +162,8 @@ final class Wifi {
             l.gw = Parse.first(part[1], "^default via (\\S+) dev wlan0");
             String dns = part[2].trim().replace("\n", ", ");
             l.dns = dns.isEmpty() ? null : dns;
-            String w = Parse.first(part[3], "width: (\\d+) MHz");
+            String w = Parse.widthFromLink(part[3]);
+            if (w == null) w = Parse.widthFromScan(su("iw dev wlan0 scan dump", "live-scan").out, l.bssid);
             l.width = w;
         }
         l.full = true;
