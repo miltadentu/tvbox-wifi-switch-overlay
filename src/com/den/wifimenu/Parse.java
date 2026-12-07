@@ -10,6 +10,7 @@ public final class Parse {
         public int rssi, freq;
         public boolean visible;
         public long last; // время последнего подключения, 0 если неизвестно
+        public int width;  // ширина канала точки, МГц (0 - неизвестно)
     }
 
     /** Событие подключения/отключения. */
@@ -131,5 +132,38 @@ public final class Parse {
             return block.contains("HT operation") || block.contains("VHT operation") ? "20" : null;
         }
         return null;
+    }
+
+    private static String ofBlock(String block, String regex) {
+        return first(block, regex);
+    }
+
+    /** Сети из кэша драйвера "iw dev wlan0 scan dump" (не старше maxAgeMs); лучшая точка на имя. */
+    public static List<Net> iwScan(String out, long maxAgeMs) {
+        Map<String, Net> best = new HashMap<>();
+        for (String block : out.split("(?m)^BSS ")) {
+            if (!block.matches("(?s)^[0-9a-fA-F:]{17}.*")) continue;
+            String ssid = ofBlock(block, "(?m)^\\s*SSID:[ \\t]*(.*?)\\s*$");
+            if (ssid == null || ssid.isEmpty() || ssid.startsWith("\\x00")) continue;
+            String seen = ofBlock(block, "last seen:\\s*(\\d+)\\s*ms");
+            if (seen != null && Long.parseLong(seen) > maxAgeMs) continue;
+            String freq = ofBlock(block, "(?m)^\\s*freq:\\s*(\\d+)");
+            String sig = ofBlock(block, "signal:\\s*(-?\\d+)");
+            if (freq == null || sig == null) continue;
+            Net n = new Net();
+            n.ssid = ssid;
+            n.freq = Integer.parseInt(freq);
+            n.rssi = Integer.parseInt(sig);
+            n.visible = true;
+            boolean rsn = block.contains("RSN:"), wpa = block.contains("WPA:");
+            if (block.contains("802.1X") || block.contains("802.1x")) n.security = "unsupported";
+            else if (rsn || wpa) n.security = block.contains("PSK") || !block.contains("SAE") ? "wpa2" : "wpa3";
+            else n.security = block.matches("(?s).*capability:[^\\n]*\\bPrivacy\\b.*") ? "unsupported" : "open";
+            String w = widthFromScan("BSS " + block, block.substring(0, 17));
+            n.width = w == null ? 0 : Integer.parseInt(w);
+            Net old = best.get(ssid);
+            if (old == null || n.rssi > old.rssi) best.put(ssid, n);
+        }
+        return new ArrayList<>(best.values());
     }
 }

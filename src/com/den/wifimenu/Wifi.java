@@ -112,6 +112,38 @@ final class Wifi {
         return r;
     }
 
+    /** Активное сканирование драйвером (iw); не ждёт завершения, "busy" - нормально. */
+    static void iwTrigger() {
+        su("iw dev wlan0 scan trigger", "iw-trigger");
+    }
+
+    /**
+     * Сети из системы и (если deep) из кэша драйвера: драйверный список часто полнее.
+     * Для одинаковых имён берём запись системы, но с лучшим сигналом и шириной из iw.
+     */
+    static List<Parse.Net> scanAll(boolean deep) {
+        List<Parse.Net> sys = scanResults();
+        if (!deep) return sys;
+        List<Parse.Net> iw = Parse.iwScan(su("iw dev wlan0 scan dump", "iw-dump").out, 30000);
+        Map<String, Parse.Net> map = new LinkedHashMap<>();
+        for (Parse.Net n : sys) map.put(n.ssid, n);
+        int added = 0;
+        for (Parse.Net n : iw) {
+            Parse.Net o = map.get(n.ssid);
+            if (o == null) { map.put(n.ssid, n); added++; }
+            else {
+                if (n.rssi > o.rssi) { o.rssi = n.rssi; o.freq = n.freq; }
+                if (o.width == 0) o.width = n.width;
+            }
+        }
+        log("scan: система=" + sys.size() + " iw=" + iw.size() + " добавлено из iw=" + added);
+        List<Parse.Net> all = new ArrayList<>(map.values());
+        Collections.sort(all, new Comparator<Parse.Net>() {
+            @Override public int compare(Parse.Net a, Parse.Net b) { return b.rssi - a.rssi; }
+        });
+        return all;
+    }
+
     static String status() {
         return su("cmd wifi status", "status").out;
     }

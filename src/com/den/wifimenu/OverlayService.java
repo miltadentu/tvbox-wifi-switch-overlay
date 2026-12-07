@@ -17,7 +17,7 @@ import java.util.concurrent.*;
 public class OverlayService extends Service {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private ExecutorService scanExec, connExec;
+    private ExecutorService scanExec, connExec, bgExec;
     private WindowManager wm;
     private FrameLayout root;
     private LinearLayout main, list, prompt, historyBox, historyList, detailBox, detailList;
@@ -27,6 +27,11 @@ public class OverlayService extends Service {
     private float font;
     private volatile boolean scanning, connecting;
     private volatile List<Parse.Ev> sysEvents;
+    private volatile boolean sysLoading;
+    private volatile Wifi.Live lastLive;
+    private volatile Map<String, String> lastSaved;
+    private volatile List<Parse.Net> lastNets;
+    private long scanStart, scanTotal;
     private boolean alive, firstFill = true, haveFull, forgetArmed;
     private Map<String, String> saved = new HashMap<>();
     private String current, focusSsid;
@@ -47,6 +52,7 @@ public class OverlayService extends Service {
         alive = true;
         scanExec = Executors.newSingleThreadExecutor();
         connExec = Executors.newSingleThreadExecutor();
+        bgExec = Executors.newSingleThreadExecutor();
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         SharedPreferences p = Ui.prefs(this);
         font = p.getInt("font", 16);
@@ -160,27 +166,58 @@ public class OverlayService extends Service {
         post(new Runnable() { @Override public void run() { bar.setProgress(permille); } });
     }
 
+    private final Runnable ticker = new Runnable() {
+        @Override public void run() {
+            if (!alive || !scanning) return;
+            long el = SystemClock.elapsedRealtime() - scanStart;
+            bar.setProgress((int) Math.min(1000, el * 1000 / scanTotal));
+            ui.postDelayed(this, 100);
+        }
+    };
+
     /** Поиск сетей. Не мешает подключению: пока идёт подключение, поиск пропускается. */
     private void refresh() {
         if (scanning || connecting || !alive) return;
         scanning = true;
+        scanTotal = Ui.prefs(this).getInt("scansec", 4) * 1000L;
+        scanStart = SystemClock.elapsedRealtime();
         bar.setProgress(0);
         bar.setVisibility(View.VISIBLE);
-        final int total = Ui.prefs(this).getInt("scansec", 4) * 1000;
+        ui.post(ticker); // полоска идёт сразу, независимо от скорости su
         scanExec.execute(new Runnable() { @Override public void run() {
+            if (!connecting) {
+                // сначала запускаем поиск, и только потом читаем данные: сканирование идёт параллельно
+                Wifi.startScan();
+                if (deep()) Wifi.iwTrigger();
+            }
             load();
             if (!connecting) {
-                Wifi.startScan();
-                for (int t = 0; t < total && !connecting; t += 200) {
-                    SystemClock.sleep(200);
-                    progress((t + 200) * 1000 / total);
-                }
+                while (!connecting && SystemClock.elapsedRealtime() - scanStart < scanTotal) SystemClock.sleep(150);
                 if (!connecting) load();
             }
+            startHistoryLoad();
             post(new Runnable() { @Override public void run() {
                 scanning = false;
+                ui.removeCallbacks(ticker);
                 bar.setVisibility(View.INVISIBLE);
             } });
+        } });
+    }
+
+    private boolean deep() {
+        return Ui.prefs(this).getBoolean("deepscan", true);
+    }
+
+    /** История из dumpsys тяжёлая, поэтому читается отдельно от поиска и один раз. */
+    private void startHistoryLoad() {
+        if (sysEvents != null || sysLoading) return;
+        sysLoading = true;
+        bgExec.execute(new Runnable() { @Override public void run() {
+            sysEvents = Wifi.systemEvents();
+            Wifi.Live l = lastLive;
+            Map<String, String> s = lastSaved;
+            List<Parse.Net> n = lastNets;
+            if (l != null && s != null && n != null) publish(l, s, n);
         } });
     }
 
@@ -192,14 +229,13 @@ public class OverlayService extends Service {
         post(new Runnable() { @Override public void run() { quick(fast); } });
         final Wifi.Live live = Wifi.liveFull(status);
         final Map<String, String> s = Wifi.saved();
-        final List<Parse.Net> nets = Wifi.scanResults();
+        final List<Parse.Net> nets = Wifi.scanAll(deep());
         // резерв: если системное событие не пришло, фиксируем текущее подключение здесь
         if (live.ssid != null && !live.ssid.equals(History.lastSsid(this))) WifiStateReceiver.recordConnected(this, live.ssid, status);
+        lastLive = live;
+        lastSaved = s;
+        lastNets = nets;
         publish(live, s, nets);
-        if (sysEvents == null) {
-            sysEvents = Wifi.systemEvents();
-            publish(live, s, nets);
-        }
     }
 
     private void quick(Wifi.Live fast) {
@@ -441,6 +477,7 @@ public class OverlayService extends Service {
             if (n.visible) {
                 row(rows, "Сигнал", n.rssi + " dBm");
                 row(rows, "Частота / канал", n.freq + " МГц · канал " + Parse.channel(n.freq));
+                if (n.width > 0) row(rows, "Ширина канала", n.width + " МГц");
             }
         }
         row(rows, "Защита", label(n.security));
@@ -591,6 +628,8 @@ public class OverlayService extends Service {
         alive = false;
         if (scanExec != null) scanExec.shutdown();
         if (connExec != null) connExec.shutdown();
+        if (bgExec != null) bgExec.shutdown();
+        ui.removeCallbacks(ticker);
         if (root != null) wm.removeView(root);
         root = null;
         super.onDestroy();
