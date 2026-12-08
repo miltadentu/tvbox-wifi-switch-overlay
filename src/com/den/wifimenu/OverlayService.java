@@ -13,6 +13,7 @@ import android.widget.*;
 import java.text.SimpleDateFormat;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class OverlayService extends Service {
     private static final int TYPE_APPLICATION_OVERLAY = 2038;
@@ -20,7 +21,13 @@ public class OverlayService extends Service {
     private ExecutorService scanExec, connExec, bgExec;
     private WindowManager wm;
     private FrameLayout root;
-    private LinearLayout main, list, prompt, historyBox, historyList, detailBox, detailList;
+    private LinearLayout main, list, prompt, historyBox, historyList, detailBox, detailList, inetBox, inetList;
+    private TextView speedView;
+    private Button speedBtn;
+    private AtomicBoolean cancelTest = new AtomicBoolean();
+    private volatile boolean testing;
+    private volatile int inetGen;
+    private boolean inetSpeedWanted;
     private TextView info, state;
     private Button rescan, forgetBtn;
     private ProgressBar bar;
@@ -78,7 +85,9 @@ public class OverlayService extends Service {
         ImageButton gear = Ui.icon(this, R.drawable.ic_settings);
         ImageButton hist = Ui.icon(this, R.drawable.ic_history);
         rescan = Ui.button(this, "Обновить", font);
-        Button close = Ui.button(this, "Закрыть", font);
+        Button inet = Ui.button(this, "Узнать инет", font);
+        ImageButton close = Ui.icon(this, R.drawable.ic_close);
+        close.setColorFilter(0xFFFF3B30);
         int side = Ui.dp(this, 48);
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(side, side);
         ip.setMargins(0, 0, Ui.dp(this, 6), 0);
@@ -87,10 +96,14 @@ public class OverlayService extends Service {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, -2, 1);
         bp.setMargins(Ui.dp(this, 6), 0, 0, 0);
         header.addView(rescan, bp);
-        header.addView(close, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(inet, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(side, side);
+        cp.setMargins(Ui.dp(this, 6), 0, 0, 0);
+        header.addView(close, cp);
         Ui.click(gear, new Runnable() { @Override public void run() { openSettings(); } });
         Ui.click(hist, new Runnable() { @Override public void run() { openHistory(); } });
         Ui.click(rescan, new Runnable() { @Override public void run() { refresh(); } });
+        Ui.click(inet, new Runnable() { @Override public void run() { openInet(); } });
         Ui.click(close, new Runnable() { @Override public void run() { stopSelf(); } });
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
@@ -153,6 +166,7 @@ public class OverlayService extends Service {
 
     private void back() {
         if (prompt != null) closePrompt();
+        else if (inetBox != null) closeInet();
         else if (historyBox != null) closeHistory();
         else if (detailBox != null) closeDetail();
         else stopSelf();
@@ -313,9 +327,12 @@ public class OverlayService extends Service {
         String mark = cur ? "✓ " : saved.containsKey(n.security + "|" + n.ssid) ? "★ " : "    ";
         String detail;
         if (!old) {
-            detail = n.rssi + " dBm · " + (n.freq > 4000 ? "5 ГГц" : "2.4 ГГц");
-            String l = label(n.security);
-            if (!l.isEmpty()) detail += " · " + l;
+            detail = n.rssi + " dBm · Ch. " + Parse.channel(n.freq);
+            int w = n.width;
+            if (w <= 0 && cur && lastLive != null && lastLive.width != null) {
+                try { w = Integer.parseInt(lastLive.width); } catch (Exception ignored) { }
+            }
+            if (w > 0) detail += " · " + w + " МГц";
         } else {
             detail = n.last > 0 ? "подключались: " + new SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.US).format(new Date(n.last))
                     : "сохранена, время подключения неизвестно";
@@ -419,7 +436,7 @@ public class OverlayService extends Service {
     // ---------- подробности о сети (долгое OK) ----------
 
     private void openDetail(final Parse.Net n) {
-        if (detailBox != null || prompt != null || historyBox != null) return;
+        if (detailBox != null || prompt != null || historyBox != null || inetBox != null) return;
         focusSsid = n.ssid;
         forgetArmed = false;
         detailBox = column();
@@ -553,10 +570,150 @@ public class OverlayService extends Service {
         } });
     }
 
+    // ---------- интернет: IP, страна, скорость ----------
+
+    private void openInet() {
+        if (inetBox != null || prompt != null || detailBox != null || historyBox != null) return;
+        inetBox = column();
+        inetBox.addView(Ui.text(this, "Интернет", font + 2, Ui.ACCENT));
+        LinearLayout row = new LinearLayout(this);
+        Button back = Ui.button(this, "Вернуться", font);
+        Button again = Ui.button(this, "Повторить", font);
+        speedBtn = Ui.button(this, "Измерить скорость", font);
+        Ui.click(back, new Runnable() { @Override public void run() { closeInet(); } });
+        Ui.click(again, new Runnable() { @Override public void run() { inetLoad(inetSpeedWanted); } });
+        Ui.click(speedBtn, new Runnable() { @Override public void run() { inetLoad(true); } });
+        row.addView(back, new LinearLayout.LayoutParams(0, -2, 1));
+        row.addView(again, new LinearLayout.LayoutParams(0, -2, 1));
+        inetBox.addView(row);
+        inetBox.addView(speedBtn);
+        inetList = column();
+        ScrollView sv = new ScrollView(this);
+        sv.addView(inetList);
+        inetBox.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+        main.setVisibility(View.GONE);
+        root.addView(inetBox);
+        speedBtn.requestFocus();
+        inetSpeedWanted = false;
+        inetLoad(false);
+    }
+
+    private void inetLine(List<TextView> out, String t, int color) {
+        TextView tv = Ui.text(this, t, font - 1, color);
+        tv.setFocusable(true);
+        tv.setBackground(Ui.focusBg(this));
+        out.add(tv);
+    }
+
+    private void inetShow(final List<TextView> views) {
+        if (inetList == null) return;
+        inetList.removeAllViews();
+        for (TextView v : views) inetList.addView(v);
+    }
+
+    /** Собирает данные о подключении, внешнем IP и (по запросу) замеряет скорость. */
+    private void inetLoad(final boolean speed) {
+        if (testing) return;
+        final int gen = ++inetGen;
+        inetSpeedWanted = speed;
+        cancelTest = new AtomicBoolean();
+        final AtomicBoolean cancel = cancelTest;
+        testing = true;
+        speedBtn.setEnabled(false);
+        inetList.removeAllViews();
+        inetList.addView(Ui.text(this, "Собираю данные…", font, Ui.DIM));
+        final int secs = Ui.prefs(this).getInt("speedsec", 8);
+        scanExec.execute(new Runnable() { @Override public void run() {
+            final Wifi.Live l = Wifi.liveFull(Wifi.status());
+            final Inet.Geo g = Inet.lookupGeo();
+            final List<String> conn = new ArrayList<>();
+            if (l.ssid == null) conn.add("Wi-Fi: не подключено");
+            else {
+                row(conn, "Сеть", l.ssid);
+                row(conn, "Сигнал", l.rssi != 0 ? l.rssi + " dBm" : null);
+                row(conn, "Канал / ширина", (l.freq > 0 ? "Ch. " + Parse.channel(l.freq) + " (" + l.freq + " МГц)" : "") + (l.width != null ? " · " + l.width + " МГц" : ""));
+                row(conn, "Скорость соединения", l.txSpeed > 0 ? Wifi.speedText(l) : null);
+                row(conn, "BSSID", l.bssid);
+                row(conn, "MAC устройства", l.mac);
+                row(conn, "IP / маска", l.ip == null ? null : l.ip + (l.prefix != null ? "/" + l.prefix : ""));
+                row(conn, "Шлюз", l.gw);
+                row(conn, "DNS", l.dns);
+            }
+            final List<String> net = new ArrayList<>();
+            String flag = "";
+            if (g == null) net.add("Внешний IP: не удалось определить (нет интернета?)");
+            else {
+                flag = g.flag();
+                row(net, "Внешний IP", g.ip);
+                String place = g.country == null ? "" : g.country;
+                if (g.city != null && !g.city.isEmpty()) place += (place.isEmpty() ? "" : ", ") + g.city;
+                else if (g.region != null && !g.region.isEmpty()) place += (place.isEmpty() ? "" : ", ") + g.region;
+                row(net, "Где", (flag.isEmpty() ? "" : flag + " ") + place);
+                row(net, "Провайдер", g.isp);
+            }
+            final List<TextView> views = new ArrayList<>();
+            post(new Runnable() { @Override public void run() {
+                if (gen != inetGen) return;
+                List<TextView> v = new ArrayList<>();
+                inetLine(v, "— Подключение —", Ui.ACCENT);
+                for (String c : conn) inetLine(v, c, Ui.TEXT);
+                inetLine(v, "— Внешняя сеть —", Ui.ACCENT);
+                for (String c : net) inetLine(v, c, Ui.TEXT);
+                if (speed) {
+                    inetLine(v, "— Скорость (LibreSpeed) —", Ui.ACCENT);
+                    speedView = Ui.text(OverlayService.this, "Подготовка…", font, Ui.TEXT);
+                    speedView.setFocusable(true);
+                    speedView.setBackground(Ui.focusBg(OverlayService.this));
+                    v.add(speedView);
+                } else speedView = null;
+                inetShow(v);
+                if (!speed) { testing = false; speedBtn.setEnabled(true); }
+            } });
+            if (!speed) return;
+            final Inet.Result r = Inet.measure(new Inet.Listener() {
+                @Override public void status(final String t) {
+                    post(new Runnable() { @Override public void run() { if (gen == inetGen && speedView != null) speedView.setText(t); } });
+                }
+                @Override public void progress(final String phase, final double mbps) {
+                    post(new Runnable() { @Override public void run() {
+                        if (gen == inetGen && speedView != null) speedView.setText(phase + ": " + String.format(Locale.US, "%.1f", mbps) + " Мбит/с…");
+                    } });
+                }
+            }, secs, cancel);
+            Wifi.log("speedtest: server=" + r.server + " dl=" + r.dl + " ul=" + r.ul + " ping=" + r.ping + " err=" + r.error);
+            post(new Runnable() { @Override public void run() {
+                testing = false;
+                if (speedBtn != null) speedBtn.setEnabled(true);
+                if (gen != inetGen || speedView == null) return;
+                if (r.cancelled) { speedView.setText("Замер прерван"); return; }
+                if (r.error != null) { speedView.setText(r.error); return; }
+                StringBuilder sb = new StringBuilder();
+                sb.append("↓ Входящая: ").append(String.format(Locale.US, "%.1f", r.dl)).append(" Мбит/с\n");
+                sb.append("↑ Исходящая: ").append(String.format(Locale.US, "%.1f", r.ul)).append(" Мбит/с");
+                if (r.ping >= 0) sb.append("\nЗадержка: ").append(Math.round(r.ping)).append(" мс, дрожание ").append(Math.round(r.jitter)).append(" мс");
+                sb.append("\nСервер: ").append(r.server);
+                speedView.setText(sb.toString());
+            } });
+        } });
+    }
+
+    private void closeInet() {
+        if (inetBox == null) return;
+        inetGen++;
+        cancelTest.set(true);
+        root.removeView(inetBox);
+        inetBox = null;
+        inetList = null;
+        speedView = null;
+        speedBtn = null;
+        main.setVisibility(View.VISIBLE);
+        rescan.requestFocus();
+    }
+
     // ---------- история ----------
 
     private void openHistory() {
-        if (historyBox != null || prompt != null || detailBox != null) return;
+        if (historyBox != null || prompt != null || detailBox != null || inetBox != null) return;
         historyBox = column();
         historyBox.addView(Ui.text(this, "История подключений", font + 2, Ui.ACCENT));
         Button back = Ui.button(this, "Назад", font);
@@ -626,6 +783,7 @@ public class OverlayService extends Service {
     @Override
     public void onDestroy() {
         alive = false;
+        cancelTest.set(true);
         if (scanExec != null) scanExec.shutdown();
         if (connExec != null) connExec.shutdown();
         if (bgExec != null) bgExec.shutdown();

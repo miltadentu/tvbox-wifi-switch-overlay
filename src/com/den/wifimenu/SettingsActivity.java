@@ -21,13 +21,14 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 40);
         l.setPadding(pad, pad / 2, pad, pad / 2);
-        l.addView(Ui.text(this, "WiFi Menu 0.4.3 — настройки", 24, Ui.ACCENT));
+        l.addView(Ui.text(this, "WiFi Menu 0.5.0 — настройки", 24, Ui.ACCENT));
         l.addView(Ui.text(this, "◄ ► изменить значение. Изменения видны после повторного открытия меню.", 14, Ui.DIM));
         Button first = number(l, "Ширина", "width", 40, 25, 100, 5, " %");
         number(l, "Высота", "height", 90, 30, 100, 5, " %");
         number(l, "Непрозрачность", "alpha", 90, 30, 100, 5, " %");
         number(l, "Размер шрифта", "font", 16, 10, 30, 1, "");
         number(l, "Время сканирования", "scansec", 4, 2, 15, 1, " с");
+        number(l, "Время замера скорости (каждое направление)", "speedsec", 8, 3, 30, 1, " с");
         toggle(l, "Глубокое сканирование (iw, находит больше сетей)", "deepscan", true);
         position(l);
 

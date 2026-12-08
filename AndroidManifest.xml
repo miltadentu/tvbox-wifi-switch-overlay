@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.den.wifimenu" android:versionCode="7" android:versionName="0.4.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.den.wifimenu" android:versionCode="8" android:versionName="0.5.0">
     <!-- targetSdk 25: нет ограничений на фоновые службы; всё привилегированное идёт через root -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="25" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
