@@ -21,13 +21,13 @@ public class SettingsActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         int pad = Ui.dp(this, 40);
         l.setPadding(pad, pad / 2, pad, pad / 2);
-        l.addView(Ui.text(this, "WiFi Menu 0.5.0 — настройки", 24, Ui.ACCENT));
+        l.addView(Ui.text(this, "WiFi Menu 0.5.1 — настройки", 24, Ui.ACCENT));
         l.addView(Ui.text(this, "◄ ► изменить значение. Изменения видны после повторного открытия меню.", 14, Ui.DIM));
         Button first = number(l, "Ширина", "width", 40, 25, 100, 5, " %");
         number(l, "Высота", "height", 90, 30, 100, 5, " %");
         number(l, "Непрозрачность", "alpha", 90, 30, 100, 5, " %");
         number(l, "Размер шрифта", "font", 16, 10, 30, 1, "");
-        number(l, "Время сканирования", "scansec", 4, 2, 15, 1, " с");
+        number(l, "Время сканирования", "scansec", 8, 8, 45, 1, " с");
         number(l, "Время замера скорости (каждое направление)", "speedsec", 8, 3, 30, 1, " с");
         toggle(l, "Глубокое сканирование (iw, находит больше сетей)", "deepscan", true);
         position(l);
@@ -100,10 +100,10 @@ public class SettingsActivity extends Activity {
     private Button number(LinearLayout l, final String title, final String key, final int def, final int min, final int max, final int step, final String unit) {
         final Button b = Ui.button(this, "", 18);
         final Runnable draw = new Runnable() { @Override public void run() {
-            b.setText(title + ":   ◄ " + Ui.prefs(SettingsActivity.this).getInt(key, def) + unit + " ►");
+            b.setText(title + ":   ◄ " + Math.max(min, Math.min(max, Ui.prefs(SettingsActivity.this).getInt(key, def))) + unit + " ►");
         } };
         bind(b, new Step() { @Override public void by(int d) {
-            int v = Ui.prefs(SettingsActivity.this).getInt(key, def) + d * step;
+            int v = Math.max(min, Math.min(max, Ui.prefs(SettingsActivity.this).getInt(key, def))) + d * step;
             if (v > max) v = min;
             if (v < min) v = max;
             Ui.prefs(SettingsActivity.this).edit().putInt(key, v).apply();

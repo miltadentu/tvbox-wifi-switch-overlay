@@ -28,6 +28,7 @@ public class OverlayService extends Service {
     private volatile boolean testing;
     private volatile int inetGen;
     private boolean inetSpeedWanted;
+    private static final int SPEED = 0xFFFFEB3B;
     private TextView info, state;
     private Button rescan, forgetBtn;
     private ProgressBar bar;
@@ -193,7 +194,7 @@ public class OverlayService extends Service {
     private void refresh() {
         if (scanning || connecting || !alive) return;
         scanning = true;
-        scanTotal = Ui.prefs(this).getInt("scansec", 4) * 1000L;
+        scanTotal = Math.max(8, Math.min(45, Ui.prefs(this).getInt("scansec", 8))) * 1000L;
         scanStart = SystemClock.elapsedRealtime();
         bar.setProgress(0);
         bar.setVisibility(View.VISIBLE);
@@ -587,6 +588,10 @@ public class OverlayService extends Service {
         row.addView(again, new LinearLayout.LayoutParams(0, -2, 1));
         inetBox.addView(row);
         inetBox.addView(speedBtn);
+        speedView = Ui.text(this, "Нажми «Измерить скорость»", font + 1, SPEED);
+        speedView.setFocusable(true);
+        speedView.setBackground(Ui.focusBg(this));
+        inetBox.addView(speedView);
         inetList = column();
         ScrollView sv = new ScrollView(this);
         sv.addView(inetList);
@@ -622,6 +627,7 @@ public class OverlayService extends Service {
         speedBtn.setEnabled(false);
         inetList.removeAllViews();
         inetList.addView(Ui.text(this, "Собираю данные…", font, Ui.DIM));
+        if (speed) speedView.setText("Подготовка…");
         final int secs = Ui.prefs(this).getInt("speedsec", 8);
         scanExec.execute(new Runnable() { @Override public void run() {
             final Wifi.Live l = Wifi.liveFull(Wifi.status());
@@ -659,13 +665,7 @@ public class OverlayService extends Service {
                 for (String c : conn) inetLine(v, c, Ui.TEXT);
                 inetLine(v, "— Внешняя сеть —", Ui.ACCENT);
                 for (String c : net) inetLine(v, c, Ui.TEXT);
-                if (speed) {
-                    inetLine(v, "— Скорость (LibreSpeed) —", Ui.ACCENT);
-                    speedView = Ui.text(OverlayService.this, "Подготовка…", font, Ui.TEXT);
-                    speedView.setFocusable(true);
-                    speedView.setBackground(Ui.focusBg(OverlayService.this));
-                    v.add(speedView);
-                } else speedView = null;
+                if (speed) speedView.setText("Подготовка…");
                 inetShow(v);
                 if (!speed) { testing = false; speedBtn.setEnabled(true); }
             } });
